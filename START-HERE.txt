@@ -1,0 +1,91 @@
+RETURN DESK | Windows PowerShell | December 16-23, 2026
+Local practice only. Use fictional order IDs. No AWS credentials required.
+
+Dec 16 | First run
+Right-click the ZIP, choose Extract All, then Extract. Open the folder containing
+app.py. Click the File Explorer address bar, type powershell and press Enter.
+Run each command separately. Do not copy the explanatory text.
+
+Get-ChildItem
+py -3 -m unittest -v
+py -3 app.py
+
+Expect OK, then a listening message. Leave this window open.
+Visit http://127.0.0.1:8080 and try 1001 (eligible), 1002 (closed), 9999 (unknown).
+Visit http://127.0.0.1:8080/health for status ok. Press Ctrl+C in PowerShell to stop.
+If py is missing, try python instead of py -3. If neither works, use Docker below.
+
+Dec 17 | Local environment
+Check Task Manager > Performance > CPU > Virtualization. It should be enabled.
+Run wsl --status. If WSL is missing on your personal PC, open PowerShell as
+administrator, run wsl --install and restart. Follow any Linux setup prompts.
+Install Rancher Desktop from https://rancherdesktop.io/ using the Windows installer.
+Choose Moby (dockerd) and enable Kubernetes. Wait for startup to finish.
+Reopen PowerShell in the extracted folder and check the following.
+
+docker version
+docker context show
+kubectl config current-context
+kubectl --context rancher-desktop get nodes
+
+Use a local Docker engine only. Expect Docker client and server and a Ready node.
+If the Kubernetes context is missing, check that Kubernetes is enabled and ready.
+
+Dec 18 | Package and run
+docker build -t returns:v1 .
+docker run --rm -p 127.0.0.1:8081:8080 returns:v1
+
+Visit http://127.0.0.1:8081 then press Ctrl+C to stop the container.
+
+Dec 19 | Deploy to local Kubernetes
+kubectl --context rancher-desktop create namespace returns-lab
+kubectl --context rancher-desktop -n returns-lab apply -f deploy.yaml
+kubectl --context rancher-desktop -n returns-lab rollout status deployment/returns --timeout=120s
+kubectl --context rancher-desktop -n returns-lab get pods
+kubectl --context rancher-desktop -n returns-lab port-forward service/returns 8082:80
+
+Expect two 1/1 Running pods. Open http://127.0.0.1:8082 and test both orders.
+Press Ctrl+C to stop forwarding. The deployment stays running.
+If ErrImageNeverPull appears, check docker image ls for returns:v1.
+Rebuild with Rancher Desktop Moby active. This manifest requires a local image.
+For other failures inspect events with the following command.
+kubectl --context rancher-desktop -n returns-lab describe pods
+
+Dec 20 | Automated checks
+The included GitHub Actions workflow runs tests and builds an image on push.
+To try it, create an empty private GitHub repository in your personal account.
+Open PowerShell in the extracted folder. Use Git for Windows and run these commands.
+
+git init
+git add .
+git commit -m "Add returns demo and CI"
+git branch -M main
+Replace REPO_URL below with the empty repository HTTPS URL before running.
+git remote add origin REPO_URL
+git push -u origin main
+
+Open the repository > Actions > Test and build. Check both steps for green ticks.
+This workflow does not deploy to your laptop. Skip GitHub if you prefer local tests.
+
+Dec 21 | Release v2
+Open app.py in Notepad, change DEMO V1 to DEMO V2, save and close.
+docker build -t returns:v2 .
+kubectl --context rancher-desktop -n returns-lab set image deployment/returns web=returns:v2
+kubectl --context rancher-desktop -n returns-lab rollout status deployment/returns --timeout=120s
+kubectl --context rancher-desktop -n returns-lab port-forward service/returns 8082:80
+Refresh the page to see V2. Press Ctrl+C.
+
+Dec 22 | Roll back
+kubectl --context rancher-desktop -n returns-lab rollout history deployment/returns
+kubectl --context rancher-desktop -n returns-lab rollout undo deployment/returns
+kubectl --context rancher-desktop -n returns-lab rollout status deployment/returns --timeout=120s
+kubectl --context rancher-desktop -n returns-lab port-forward service/returns 8082:80
+Refresh to confirm V1. Press Ctrl+C. Rollback leaves your source file at V2.
+
+Dec 23 | Demo
+Show the two pods, browser results, /health and rollout history. Save screenshots.
+To see requests after testing, run the following.
+kubectl --context rancher-desktop -n returns-lab logs -l app=returns --tail=10
+
+Optional cleanup after your demo removes the sample Deployment and Service.
+kubectl --context rancher-desktop -n returns-lab delete -f deploy.yaml
