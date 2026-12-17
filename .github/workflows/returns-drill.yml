@@ -1,0 +1,48 @@
+name: Returns rollback drill
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the tested image to GHCR
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test and build
+        run: |
+          python3 -m unittest -v
+          docker build -t returns:demo .
+      - name: Create isolated Kubernetes cluster
+        run: |
+          go install sigs.k8s.io/kind@v0.27.0
+          KIND="$(go env GOPATH)/bin/kind"
+          "$KIND" create cluster --name returns-demo --wait 120s
+          "$KIND" load docker-image returns:demo --name returns-demo
+      - name: Deploy, inject policy error and verify rollback
+        run: bash demo/rehearse.sh
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl --context kind-returns-demo -n returns-lab get pods,rs,deploy -o wide
+          kubectl --context kind-returns-demo -n returns-lab get events --sort-by=.metadata.creationTimestamp
+      - name: Publish tested image
+        if: inputs.publish && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:sha-$GITHUB_SHA"
+          docker tag returns:demo "$IMAGE"
+          docker push "$IMAGE"
+          echo "Published $IMAGE" >> "$GITHUB_STEP_SUMMARY"
